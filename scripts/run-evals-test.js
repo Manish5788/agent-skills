@@ -11,6 +11,7 @@ const test = require('node:test');
 const { materializeWorkspace } = require('./run-evals');
 
 const RUNNER = path.join(__dirname, 'run-evals.js');
+const LIB_DIR = path.join(__dirname, 'lib');
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -56,6 +57,7 @@ function makeSandbox() {
   fs.mkdirSync(path.join(root, 'evals', 'cases'), { recursive: true });
   fs.mkdirSync(path.join(root, 'evals', 'fixtures', 'project'), { recursive: true });
   fs.copyFileSync(RUNNER, path.join(root, 'scripts', 'run-evals.js'));
+  fs.cpSync(LIB_DIR, path.join(root, 'scripts', 'lib'), { recursive: true });
   fs.writeFileSync(path.join(root, 'evals', 'fixtures', 'project', 'context.txt'), 'fixture\n');
   return root;
 }

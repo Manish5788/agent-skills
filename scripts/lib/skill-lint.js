@@ -23,6 +23,8 @@
 const fs   = require('fs');
 const path = require('path');
 
+const { parseFrontmatter } = require('./frontmatter');
+
 // ─── Config ──────────────────────────────────────────────────────────────────
 
 const MAX_DESCRIPTION_LENGTH = 1024;
@@ -83,26 +85,6 @@ const SKILL_REF_PATTERNS = [
  */
 function stripFencedCodeBlocks(content) {
   return content.replace(/^(`{3,})[^\n]*\n[\s\S]*?^\1\s*$/gm, '');
-}
-
-/**
- * Parse YAML-style frontmatter from the top of a markdown file.
- * Returns a key→value object, or null if no frontmatter block found.
- * Values are stripped of surrounding quotes.
- */
-function parseFrontmatter(content) {
-  const match = content.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n/);
-  if (!match) return null;
-
-  const result = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const colonIdx = line.indexOf(':');
-    if (colonIdx === -1) continue;
-    const key   = line.slice(0, colonIdx).trim();
-    const value = line.slice(colonIdx + 1).trim().replace(/^['"]|['"]$/g, '');
-    if (key) result[key] = value;
-  }
-  return result;
 }
 
 /**

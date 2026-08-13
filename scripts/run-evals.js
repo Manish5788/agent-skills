@@ -23,7 +23,7 @@
  *     full stream-json trace; dialogue evals need no fixture and grade the
  *     conversational turns. --dry-run prints the plan without executing.
  *
- * Zero dependencies. Exit code 1 on any error-level failure.
+ * Zero npm dependencies. Exit code 1 on any error-level failure.
  */
 
 'use strict';
@@ -32,6 +32,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
+
+const { parseFrontmatter } = require('./lib/frontmatter');
 
 const ROOT = path.join(__dirname, '..');
 const SKILLS_DIR = path.join(ROOT, 'skills');
@@ -155,12 +157,10 @@ function loadSkills() {
   for (const dir of fs.readdirSync(SKILLS_DIR)) {
     const file = path.join(SKILLS_DIR, dir, 'SKILL.md');
     if (!fs.existsSync(file)) continue;
-    const src = fs.readFileSync(file, 'utf8');
-    const m = src.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
-    if (!m) continue;
-    const name = (m[1].match(/^name:\s*(.+)$/m) || [])[1];
-    const description = (m[1].match(/^description:\s*(.+)$/m) || [])[1];
-    if (name && description) skills.push({ name: name.trim(), description: description.trim(), dir });
+    const fm = parseFrontmatter(fs.readFileSync(file, 'utf8'));
+    if (!fm) continue;
+    const { name, description } = fm;
+    if (name && description) skills.push({ name, description, dir });
   }
   return skills;
 }

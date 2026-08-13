@@ -10,6 +10,7 @@ const { spawnSync } = require('node:child_process');
 const { afterEach, test } = require('node:test');
 
 const VALIDATOR = path.join(__dirname, 'validate-commands.js');
+const LIB_DIR = path.join(__dirname, 'lib');
 const sandboxes = [];
 
 function makeSandbox() {
@@ -17,6 +18,7 @@ function makeSandbox() {
   const scriptsDir = path.join(root, 'scripts');
   fs.mkdirSync(scriptsDir, { recursive: true });
   fs.copyFileSync(VALIDATOR, path.join(scriptsDir, 'validate-commands.js'));
+  fs.cpSync(LIB_DIR, path.join(scriptsDir, 'lib'), { recursive: true });
   sandboxes.push(root);
   return root;
 }
