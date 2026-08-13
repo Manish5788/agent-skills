@@ -151,18 +151,29 @@ function rankSkills(prompt, corpus) {
 // ---------- loading ----------
 
 function loadSkills() {
+  // A SKILL.md with missing or malformed frontmatter must be reported, not
+  // silently dropped from the corpus — a dropped skill would vanish from
+  // trigger ranking and collision checks without any signal.
   const skills = [];
+  const malformed = [];
   for (const dir of fs.readdirSync(SKILLS_DIR)) {
     const file = path.join(SKILLS_DIR, dir, 'SKILL.md');
     if (!fs.existsSync(file)) continue;
     const src = fs.readFileSync(file, 'utf8');
     const m = src.match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
-    if (!m) continue;
+    if (!m) {
+      malformed.push({ dir, reason: 'missing or malformed YAML frontmatter' });
+      continue;
+    }
     const name = (m[1].match(/^name:\s*(.+)$/m) || [])[1];
     const description = (m[1].match(/^description:\s*(.+)$/m) || [])[1];
-    if (name && description) skills.push({ name: name.trim(), description: description.trim(), dir });
+    if (name && description) {
+      skills.push({ name: name.trim(), description: description.trim(), dir });
+    } else {
+      malformed.push({ dir, reason: "frontmatter missing 'name' or 'description'" });
+    }
   }
-  return skills;
+  return { skills, malformed };
 }
 
 function loadCases() {
@@ -171,8 +182,11 @@ function loadCases() {
     .readdirSync(CASES_DIR)
     .filter((f) => f.endsWith('.json'))
     .map((f) => {
-      const raw = fs.readFileSync(path.join(CASES_DIR, f), 'utf8');
+      // Read inside the try: an unreadable case file (permissions, bad
+      // symlink) is a per-file error, not a crash that hides every other
+      // case's results.
       try {
+        const raw = fs.readFileSync(path.join(CASES_DIR, f), 'utf8');
         return { file: f, data: JSON.parse(raw) };
       } catch (e) {
         return { file: f, parseError: e.message };
@@ -196,7 +210,7 @@ function resolveFixturePath(root, rel) {
 // ---------- tier 2 ----------
 
 function runDeterministic(minRank1) {
-  const skills = loadSkills();
+  const { skills, malformed } = loadSkills();
   const cases = loadCases();
   const corpus = buildCorpus(skills);
   const skillNames = new Set(skills.map((s) => s.name));
@@ -209,6 +223,11 @@ function runDeterministic(minRank1) {
 
   console.log(`Running skill evals across ${skills.length} skills, ${cases.length} case files\n`);
 
+  for (const { dir, reason } of malformed) {
+    console.log(`  ✗  ${dir}: SKILL.md excluded from eval corpus — ${reason}`);
+    errors++;
+  }
+
   // Coverage
   for (const s of skills) {
     if (!cases.some((c) => c.file === `${s.name}.json`)) {
@@ -219,7 +238,7 @@ function runDeterministic(minRank1) {
 
   for (const c of cases) {
     if (c.parseError) {
-      console.log(`  ✗  ${c.file}: invalid JSON — ${c.parseError}`);
+      console.log(`  ✗  ${c.file}: unreadable or invalid JSON — ${c.parseError}`);
       errors++;
       continue;
     }
@@ -450,7 +469,13 @@ function runBehavioral(skillName, dryRun) {
     process.exit(1);
   }
   const skillFile = path.join(SKILLS_DIR, skillName, 'SKILL.md');
-  const d = JSON.parse(fs.readFileSync(caseFile, 'utf8'));
+  let d;
+  try {
+    d = JSON.parse(fs.readFileSync(caseFile, 'utf8'));
+  } catch (e) {
+    console.error(`Cannot load eval case file for "${skillName}": ${e.message}`);
+    process.exit(1);
+  }
   if (!d.evals?.length) {
     console.error(`"${skillName}" has no behavioral evals`);
     process.exit(1);
@@ -489,14 +514,23 @@ function runBehavioral(skillName, dryRun) {
     // edit files and run commands in the throwaway workspace; without it,
     // headless denials would force the exact narrate-instead-of-perform
     // failure mode that trace grading exists to catch.
-    const trace = execFileSync(
-      'claude',
-      ['-p', '--verbose', '--output-format', 'stream-json',
-        '--permission-mode', 'acceptEdits',
-        '--allowedTools', EXECUTOR_TOOLS,
-        '--append-system-prompt', `Follow this skill exactly:\n\n${fs.readFileSync(skillFile, 'utf8')}`],
-      { input: ev.prompt, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: workspace, timeout: EXECUTOR_TIMEOUT_MS },
-    );
+    // A crashed or timed-out executor is a recorded failure for THIS eval;
+    // the remaining evals still run and already-collected results survive.
+    let trace;
+    try {
+      trace = execFileSync(
+        'claude',
+        ['-p', '--verbose', '--output-format', 'stream-json',
+          '--permission-mode', 'acceptEdits',
+          '--allowedTools', EXECUTOR_TOOLS,
+          '--append-system-prompt', `Follow this skill exactly:\n\n${fs.readFileSync(skillFile, 'utf8')}`],
+        { input: ev.prompt, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: workspace, timeout: EXECUTOR_TIMEOUT_MS },
+      );
+    } catch (e) {
+      console.log(`  ✗  eval ${ev.id}: executor failed — ${e.message}`);
+      failures++;
+      continue;
+    }
     const gradingInstructions = kind === 'dialogue'
       ? [
         'You are grading an agent dialogue transcript against explicit expectations.',
@@ -515,9 +549,17 @@ function runBehavioral(skillName, dryRun) {
     ].join('\n\n');
     // The trace can be megabytes; pass the grader prompt via stdin, never
     // argv, or it would blow past the OS argument-size limit (E2BIG).
-    const raw = execFileSync('claude', ['-p'], { input: graderPrompt, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: GRADER_TIMEOUT_MS });
-    const grading = parseGrading(raw);
     const base = path.join(RESULTS_DIR, `${skillName}.eval-${ev.id}`);
+    let raw;
+    try {
+      raw = execFileSync('claude', ['-p'], { input: graderPrompt, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: GRADER_TIMEOUT_MS });
+    } catch (e) {
+      fs.writeFileSync(`${base}.trace.raw.txt`, trace);
+      console.log(`  ✗  eval ${ev.id}: grader failed — ${e.message}; trace saved to ${path.relative(ROOT, base)}.trace.raw.txt`);
+      failures++;
+      continue;
+    }
+    const grading = parseGrading(raw);
     if (!grading) {
       fs.writeFileSync(`${base}.grading.raw.txt`, raw);
       console.log(`  ✗  eval ${ev.id}: grader returned invalid JSON — raw saved to ${path.relative(ROOT, base)}.grading.raw.txt`);

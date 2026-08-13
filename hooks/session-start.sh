@@ -18,7 +18,8 @@ if [ -f "$META_SKILL" ]; then
     --arg message "agent-skills loaded. Use the skill discovery flowchart to find the right skill for your task.
 
 $CONTENT" \
-    '{priority: "IMPORTANT", message: $message}'
+    '{priority: "IMPORTANT", message: $message}' \
+    || echo '{"priority": "INFO", "message": "agent-skills: failed to build the session-start payload (jq error). Skills remain available individually."}'
 else
   echo '{"priority": "INFO", "message": "agent-skills: using-agent-skills meta-skill not found. Skills may still be available individually."}'
 fi
