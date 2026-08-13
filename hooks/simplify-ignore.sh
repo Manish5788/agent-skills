@@ -148,25 +148,29 @@ if [ -z "$TOOL_NAME" ]; then
     [ -f "$bak" ] || continue
     fid="${bak##*/}"; fid="${fid%.bak}"
     pathfile="$CACHE/${fid}.path"
-    [ -f "$pathfile" ] || { rm -f "$bak"; continue; }
+    if [ ! -f "$pathfile" ]; then
+      printf 'Warning: backup %s has no path record; discarding (cannot restore)\n' "$bak" >&2
+      rm -f "$bak"
+      continue
+    fi
     orig=$(cat "$pathfile")
     if [ -f "$orig" ]; then
       cat "$bak" > "$orig"
       rm -f "$bak" "$pathfile" "$CACHE/${fid}".block.* "$CACHE/${fid}".reason.* "$CACHE/${fid}".prefix.* "$CACHE/${fid}".suffix.*
-      rmdir "$CACHE/${fid}.lock" 2>/dev/null
+      rmdir "$CACHE/${fid}.lock" 2>/dev/null || true
     else
       # File was moved/deleted — save backup as .recovered, don't destroy it
       mkdir -p "$(dirname "${orig}.recovered")"
       mv "$bak" "${orig}.recovered"
       rm -f "$pathfile" "$CACHE/${fid}".block.* "$CACHE/${fid}".reason.* "$CACHE/${fid}".prefix.* "$CACHE/${fid}".suffix.*
-      rmdir "$CACHE/${fid}.lock" 2>/dev/null
+      rmdir "$CACHE/${fid}.lock" 2>/dev/null || true
       printf 'Warning: %s was moved/deleted. Recovered original to %s.recovered\n' "$orig" "$orig" >&2
     fi
   done
   # Clean orphan locks (created but crash before backup)
   for lockdir in "$CACHE"/*.lock; do
     [ -d "$lockdir" ] || continue
-    rmdir "$lockdir" 2>/dev/null
+    rmdir "$lockdir" 2>/dev/null || true
   done
   exit 0
 fi
@@ -210,7 +214,7 @@ if [ "$TOOL_NAME" = "Read" ]; then
     rm -f "$FILTERED"
   else
     rm -f "$FILTERED" "$CACHE/${ID}.bak" "$CACHE/${ID}.path"
-    rmdir "$CACHE/${ID}.lock" 2>/dev/null
+    rmdir "$CACHE/${ID}.lock" 2>/dev/null || true
   fi
   exit 0
 fi
@@ -295,8 +299,8 @@ if [ "$TOOL_NAME" = "Edit" ] || [ "$TOOL_NAME" = "Write" ]; then
   rm -f "$FILTERED"
   if filter_file "$FILE_PATH" "$FILTERED" "$ID"; then
     cat "$FILTERED" > "$FILE_PATH"
-    rm -f "$FILTERED"
   fi
+  rm -f "$FILTERED"
 
   exit 0
 fi

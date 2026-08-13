@@ -184,4 +184,11 @@ function main() {
   if (errors > 0) process.exit(1);
 }
 
-main();
+// Surface unexpected failures (fs errors, bad symlinks, …) as a structured
+// one-line CI error instead of an uncaught stack trace.
+try {
+  main();
+} catch (err) {
+  console.error(`\nERROR: validate-commands failed unexpectedly: ${err.message}`);
+  process.exit(1);
+}
