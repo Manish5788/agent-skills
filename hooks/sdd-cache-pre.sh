@@ -17,38 +17,18 @@
 
 set -euo pipefail
 
-# Graceful degradation: if any dependency is missing, let the fetch through.
-command -v jq   >/dev/null 2>&1 || exit 0
-command -v curl >/dev/null 2>&1 || exit 0
-command -v shasum >/dev/null 2>&1 || command -v sha256sum >/dev/null 2>&1 || exit 0
+SDD_CACHE_LOG_TAG='[pre] '
+. "$(dirname -- "$0")/sdd-cache-common.sh"
 
-if [ -t 0 ]; then INPUT="{}"; else INPUT=$(cat); fi
-
-# Debug logging: active when SDD_CACHE_DEBUG=1 is set, or when a sentinel
-# file exists at .claude/sdd-cache/.debug. Toggle with `touch` / `rm`.
-dbg() {
-  local dir="${CLAUDE_PROJECT_DIR:-$PWD}/.claude/sdd-cache"
-  [ "${SDD_CACHE_DEBUG:-0}" = "1" ] || [ -f "$dir/.debug" ] || return 0
-  mkdir -p "$dir"
-  printf '%s [pre]  %s\n' "$(date -u +%FT%TZ)" "$*" >> "$dir/.debug.log"
-}
+sdd_cache_require_deps
+sdd_cache_read_input
 dbg "fired"
 
 URL=$(printf '%s' "$INPUT" | jq -r '.tool_input.url // empty' 2>/dev/null || true)
 if [ -z "$URL" ]; then dbg "no url in tool_input, exit"; exit 0; fi
 dbg "url=$URL"
 
-# Cache key is sha256(URL), truncated to 128 bits.
-hash_key() {
-  if command -v shasum >/dev/null 2>&1; then
-    printf '%s' "$1" | shasum -a 256 | cut -c1-32
-  else
-    printf '%s' "$1" | sha256sum | cut -c1-32
-  fi
-}
-
-CACHE_DIR="${CLAUDE_PROJECT_DIR:-$PWD}/.claude/sdd-cache"
-CACHE_FILE="$CACHE_DIR/$(hash_key "$URL").json"
+CACHE_FILE="$SDD_CACHE_DIR/$(hash_key "$URL").json"
 
 if [ ! -f "$CACHE_FILE" ]; then dbg "no cache file at $CACHE_FILE, exit"; exit 0; fi
 dbg "cache file exists: $CACHE_FILE"
