@@ -20,6 +20,12 @@ jobs:
       - name: Validate all skills
         run: node scripts/validate-skills.js
 
+      - name: Test skill validator
+        run: node --test scripts/validate-skills-test.js
+
+      - name: Test sdd-cache hooks
+        run: bash hooks/sdd-cache-test.sh
+
       - name: Test skill eval runner
         run: node --test scripts/run-evals-test.js
 
